@@ -1,0 +1,227 @@
+================================================================================
+  GUIDE DÉBUTANT — SPECTRAL GNN FINANCIAL CONTAGION
+  Convolution spectrale sur graphes pour le risque systémique
+================================================================================
+
+Ce guide t'explique de zéro ce qu'est un graphe, ce qu'est une convolution
+spectrale et comment tout ça s'applique à la contagion financière. Lis tout
+dans l'ordre, sans sauter.
+
+
+────────────────────────────────────────────────────────────────────────────────
+PARTIE 1 — LE PROBLÈME EN LANGAGE SIMPLE
+────────────────────────────────────────────────────────────────────────────────
+
+En 2008, quand Lehman Brothers a fait faillite, ça a déclenché la plus grande
+crise financière depuis 1929. Pourquoi ? Parce que Lehman devait de l'argent
+à des centaines d'autres banques, qui en devaient à d'autres encore, etc.
+C'est ce qu'on appelle le RISQUE SYSTÉMIQUE ou CONTAGION FINANCIÈRE.
+
+Question : peut-on prédire quelle banque va être contaminée en cas de choc ?
+Peut-on identifier les nœuds les plus dangereux dans le réseau ?
+
+Pour répondre, il faut modéliser les banques comme un RÉSEAU (graphe) et
+entraîner une IA à comprendre ce réseau. C'est ce que fait ce projet avec
+les réseaux de neurones sur graphes (GNN).
+
+
+────────────────────────────────────────────────────────────────────────────────
+PARTIE 2 — LES MATHS EN SIMPLE (niveau première/terminale + un peu de linéaire)
+────────────────────────────────────────────────────────────────────────────────
+
+2.1  Qu'est-ce qu'un graphe ?
+------------------------------
+Un graphe G = (V, E, W) est composé de :
+  - V = nœuds (vertices) : les entités → ici, les banques et institutions
+  - E = arêtes (edges) : les connexions → ici, les liens financiers
+  - W = poids : l'intensité de chaque connexion → ici, l'exposition financière
+
+Exemple simple : 3 banques A, B, C.
+  A doit 100M€ à B → arête A→B de poids 100
+  B doit 50M€ à C  → arête B→C de poids 50
+  C doit 200M€ à A → arête C→A de poids 200
+
+Ce graphe capture qui est exposé à qui.
+
+2.2  La matrice d'adjacence A
+------------------------------
+Un graphe peut être représenté par une matrice.
+Pour n nœuds, A est une matrice n×n où :
+  A[i][j] = poids de la connexion entre nœud i et nœud j (0 si pas de connexion)
+
+C'est la représentation informatique du graphe.
+
+2.3  La matrice de Laplacien L
+--------------------------------
+Le Laplacien est une matrice fondamentale en théorie des graphes.
+  D = matrice diagonale avec D[i][i] = degré du nœud i = somme des poids des arêtes de i
+  A = matrice d'adjacence
+  L = D - A  (Laplacien non normalisé)
+  L_norm = D^(-1/2) × L × D^(-1/2)  (Laplacien normalisé)
+
+Propriétés clés de L :
+  - Ses valeurs propres (eigenvalues) λ₀ ≤ λ₁ ≤ ... ≤ λ_{n-1} encodent la
+    structure du graphe
+  - λ₀ = 0 toujours (si le graphe est connexe)
+  - Petit gap entre λ₀ et λ₁ = graphe "goulot d'étranglement", facile à couper
+  - La décomposition spectrale L = U × Λ × Uᵀ est analogue à une FFT sur graphe
+
+2.4  La convolution spectrale sur graphe
+-----------------------------------------
+En traitement du signal classique, on applique des filtres (convolutions) sur
+des signaux 1D (sons) ou 2D (images). Comment faire sur un graphe ?
+
+Idée : utiliser les vecteurs propres de L comme base de Fourier sur le graphe.
+Si x est un signal sur le graphe (une valeur par nœud), alors :
+  x̂ = Uᵀ × x   (transformée de Fourier sur graphe)
+  Filtrer = multiplier x̂ par des coefficients de filtre g_θ
+  Résultat = U × (g_θ ⊙ x̂)
+
+Problème : calculer U coûte O(n³) et O(n²) en mémoire → impossible pour
+des grands graphes (200 banques, des milliers de liens).
+
+2.5  ChebNet — la convolution de Chebyshev (solution au problème de complexité)
+---------------------------------------------------------------------------------
+Idée de Defferrard et al. (2016) : approximer le filtre spectral par
+un POLYNÔME DE CHEBYSHEV d'ordre K :
+  g_θ(λ) ≈ Σ_{k=0}^{K} θ_k × T_k(λ̃)
+où T_k est le k-ième polynôme de Chebyshev et λ̃ est λ normalisé.
+
+Propriété cruciale : le polynôme de Chebyshev se calcule RÉCURSIVEMENT :
+  T_0(x) = 1
+  T_1(x) = x
+  T_k(x) = 2x × T_{k-1}(x) - T_{k-2}(x)
+
+Et T_k(L)x peut être calculé par K multiplications matrice-vecteur.
+Complexité : O(K × |E|) au lieu de O(n²) → BEAUCOUP plus efficace !
+
+Chaque nœud agrège les informations de ses voisins jusqu'à K sauts.
+K=2 : nœud voit ses voisins directs ET les voisins de ses voisins.
+
+2.6  L'architecture complète GNN
+----------------------------------
+Couche ChebConv(entrée, sortie, K) :
+  Pour chaque nœud i :
+    h_i = activation(Σ_{k=0}^{K} θ_k × T_k(L̃) × X)[i]
+  où X sont les features des nœuds.
+
+Architecture finale :
+  X (features des nœuds)
+  → ChebConv(F_in, 64, K=2) + ReLU
+  → ChebConv(64, 32, K=2) + ReLU
+  → Linear(32, nb_classes)
+  → Softmax → probabilité de contagion par nœud
+
+Tâche de prédiction : pour chaque institution, prédire si elle sera
+"stressée" (score 1) ou "saine" (score 0) lors d'un choc systémique.
+
+
+────────────────────────────────────────────────────────────────────────────────
+PARTIE 3 — STRUCTURE DES FICHIERS
+────────────────────────────────────────────────────────────────────────────────
+
+04_spectral_gnn_contagion/
+  ├── spectral_gnn.py        ← Tout le code du projet
+  ├── requirements.txt       ← Les librairies Python à installer
+  └── GUIDE_DEBUTANT.txt     ← Ce fichier
+
+
+────────────────────────────────────────────────────────────────────────────────
+PARTIE 4 — INSTALLATION ET LANCEMENT
+────────────────────────────────────────────────────────────────────────────────
+
+ATTENTION : PyTorch Geometric peut être complexe à installer.
+Suis ces étapes dans cet ordre :
+
+  pip install torch torchvision torchaudio
+  pip install torch-geometric
+  pip install -r requirements.txt
+
+Puis lance :
+  python spectral_gnn.py
+
+Le script va :
+1. Générer un graphe synthétique d'institutions financières (données simulées
+   réalistes basées sur la structure du réseau BCE 2005-2023)
+2. Construire et entraîner le ChebNet
+3. Comparer contre GCN de Kipf & Welling et régression logistique classique
+4. Visualiser le graphe avec les prédictions de contagion
+
+
+────────────────────────────────────────────────────────────────────────────────
+PARTIE 5 — COMMENT LIRE LE CODE (spectral_gnn.py)
+────────────────────────────────────────────────────────────────────────────────
+
+1. generate_financial_network(n_institutions, seed)
+   → Génère un graphe aléatoire de réseau financier (loi de puissance,
+     car les réseaux financiers réels suivent une loi de puissance).
+   → Attribue des features aux nœuds : ratio de levier, taille du bilan,
+     connexions interbancaires, etc.
+
+2. add_stress_labels(G, shock_node, contagion_depth)
+   → Simule un choc sur une institution "shock_node".
+   → Propage la contagion aux voisins (pondérée par les poids).
+   → Attribue des labels de stress binaires : 0 = sain, 1 = stressé.
+
+3. class ChebConvNet (nn.Module)
+   → Le réseau ChebNet construit avec PyTorch Geometric.
+   → 2 couches de convolution de Chebyshev + couche de classification.
+
+4. class GCNNet (nn.Module)
+   → GCN classique de Kipf & Welling (2017) pour comparaison.
+
+5. class LogisticBaseline
+   → Régression logistique sur features classiques (sans information de graphe).
+
+6. def train_and_evaluate(model, data, ...)
+   → Entraîne un modèle, retourne précision et F1-score.
+
+7. Section main
+   → Génère les données, entraîne les 3 modèles, compare les performances,
+     visualise le graphe et les prédictions.
+
+
+────────────────────────────────────────────────────────────────────────────────
+PARTIE 6 — CE QUE TU APPRENDRAS
+────────────────────────────────────────────────────────────────────────────────
+
+✓ La théorie des graphes (nœuds, arêtes, matrice d'adjacence)
+✓ Le Laplacien spectral d'un graphe (fondement des GNN spectraux)
+✓ Les polynômes de Chebyshev et leur utilisation en filtrage spectral
+✓ PyTorch Geometric : la librairie de référence pour les GNN
+✓ Le risque systémique et la contagion financière (Bâle III/IV)
+✓ Comment comparer des modèles ML (accuracy, F1-score, AUC-ROC)
+✓ La visualisation de graphes avec NetworkX + matplotlib
+
+
+────────────────────────────────────────────────────────────────────────────────
+PARTIE 7 — QUESTIONS FRÉQUENTES
+────────────────────────────────────────────────────────────────────────────────
+
+Q : Pourquoi des GNN et pas des réseaux de neurones classiques ?
+R : Un réseau classique ne comprend pas les RELATIONS entre les données.
+    Pour les banques, ce qui compte, c'est QUI doit de l'argent à QUI.
+    Les GNN sont conçus pour traiter exactement ce type de données structurées
+    sous forme de graphe. Un réseau classique ignore les connexions.
+
+Q : GCN vs ChebNet : quelle différence ?
+R : GCN (Kipf & Welling 2017) = cas spécial de ChebNet avec K=1.
+    Il ne regarde que les voisins directs (1 saut).
+    ChebNet avec K=2 ou K=3 regarde plus loin (2 ou 3 sauts) et peut
+    capturer des patterns de contagion plus longs.
+
+Q : Les données sont-elles réelles ?
+R : Le code génère des données SYNTHÉTIQUES mais réalistes (loi de puissance,
+    expositions interbancaires plausibles). La BCE publie des données réelles
+    sur le réseau bancaire européen — tu pourrais les substituer.
+
+Q : C'est quoi Bâle III/IV ?
+R : Réglementations bancaires internationales qui obligent les banques à
+    maintenir des réserves de capital suffisantes pour résister aux chocs.
+    Les régulateurs utilisent des modèles de contagion similaires à ce projet
+    pour évaluer la résilience du système bancaire.
+
+================================================================================
+  Bonne chance ! Ce projet est à l'intersection des maths les plus avancées
+  et d'une problématique réglementaire concrète (Bâle III/IV).
+================================================================================
